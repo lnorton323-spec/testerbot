@@ -44,7 +44,7 @@ try:
     GAP_SECONDS = max(2.0, float(os.environ.get("NAME_GAP_SECONDS", "3")))
 except ValueError:
     GAP_SECONDS = 3.0    # pause between two lookups
-VERSION = "v6"
+VERSION = "v7"
 DEFAULT_APP_ID = os.environ.get("UBI_APP_ID", "").strip() or "e3d5ea9e-50bd-43b7-88bf-39794f4e3d40"  # Siege PC
 MAX_NAMES = 300          # per run (300 names take about 15 minutes)
 SESSIONS_URL = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
@@ -236,6 +236,7 @@ class NameBot(discord.Client):
         self.ticket_since = time.time()
         self.owner_id = int(os.environ.get("OWNER_ID", "0") or 0)
         self.lock = asyncio.Lock()
+        self.stop_requested = False     # set by /stop; the running check ends after the current name
         self.tasks = set()              # keeps running checks from being garbage collected
 
     async def setup_hook(self):
@@ -406,10 +407,17 @@ async def run_check(user, interaction, names, skipped):
                 await interaction.edit_original_response(content=text)
         except discord.HTTPException:
             pass      # progress is only a convenience: never let it stop the check
+    client.stop_requested = False
     async with client.lock:                       # one run at a time
         for i, name in enumerate(names):
+            if client.stop_requested:
+                stop = "You stopped the check with /stop."
+                break
             if i:
                 await asyncio.sleep(GAP_SECONDS)
+            if client.stop_requested:
+                stop = "You stopped the check with /stop."
+                break
             result = None
             for attempt in range(2):
                 try:
@@ -520,6 +528,20 @@ async def checkname(interaction: discord.Interaction):
         await interaction.response.send_message("Only the owner can use this.", ephemeral=True)
         return
     await interaction.response.send_modal(NamesModal())
+
+
+@client.tree.command(name="stop", description="Owner only: stop the name check that is running")
+async def stop_command(interaction: discord.Interaction):
+    if not is_owner(interaction.user):
+        await interaction.response.send_message("Only the owner can use this.", ephemeral=True)
+        return
+    if not client.lock.locked():
+        await interaction.response.send_message("No check is running right now.", ephemeral=True)
+        return
+    client.stop_requested = True
+    await interaction.response.send_message(
+        "Stopping after the name being checked. You will get the results so far in a private "
+        "message in a few seconds.", ephemeral=True)
 
 
 @client.tree.error
