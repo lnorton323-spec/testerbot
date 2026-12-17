@@ -44,7 +44,8 @@ try:
     GAP_SECONDS = max(2.0, float(os.environ.get("NAME_GAP_SECONDS", "3")))
 except ValueError:
     GAP_SECONDS = 3.0    # pause between two lookups
-VERSION = "v4"
+VERSION = "v5"
+DEFAULT_APP_ID = os.environ.get("UBI_APP_ID", "").strip() or "e3d5ea9e-50bd-43b7-88bf-39794f4e3d40"  # Siege PC
 MAX_NAMES = 300          # per run (300 names take about 15 minutes)
 SESSIONS_URL = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 REMEMBER_FILE = os.path.join(DATA_DIR, "remember.txt")
@@ -248,7 +249,7 @@ class NameBot(discord.Client):
         """Tries one renewal. Returns True if client.ticket is now a fresh ticket."""
         if not self.can_renew():
             return False
-        app_id = str(ticket_info(self.ticket).get("aid") or "")
+        app_id = str(ticket_info(self.ticket).get("aid") or "") or DEFAULT_APP_ID
         try:
             ticket, remember = await asyncio.to_thread(renew, self.remember, app_id)
         except RenewProblem as e:
@@ -283,6 +284,8 @@ class NameBot(discord.Client):
                     await self.renew_ticket()
 
     async def on_ready(self):
+        if not self.ticket and self.can_renew():
+            await self.renew_ticket()       # no ticket yet, but a remember-me ticket: get one
         print(stamp() + "  Name check bot " + VERSION + " is online. Ticket loaded: "
               + ("yes" if self.ticket else "no") + ". Remember-me ticket: "
               + ("yes" if self.remember else "no") + ".")
@@ -439,20 +442,31 @@ class NamesModal(discord.ui.Modal, title="Check Ubisoft usernames"):
             await interaction.response.send_message(
                 "I found no usable names. Names are 3 to 15 letters, digits . _ -", ephemeral=True)
             return
+        if not client.ticket and client.can_renew():
+            await interaction.response.defer(ephemeral=True)
+            got = await client.renew_ticket()
+            if not got:
+                await interaction.followup.send(
+                    "I have no ticket and the renewal failed: " + (client.renew_note or "unknown")
+                    + "\nUse **/ticket** and paste a fresh one.", ephemeral=True)
+                return
+            respond = interaction.followup.send
+        else:
+            respond = interaction.response.send_message
         if not client.ticket:
-            await interaction.response.send_message(
-                "I have no ticket yet. Use **/ticket** and paste a fresh one.", ephemeral=True)
+            await respond("I have no ticket yet. Use **/ticket** and paste a fresh one.",
+                          ephemeral=True)
             return
         if client.lock.locked():
-            await interaction.response.send_message(
-                "A check is already running. Wait for its results first.", ephemeral=True)
+            await respond("A check is already running. Wait for its results first.",
+                          ephemeral=True)
             return
         if len(names) > MAX_NAMES:
             skipped += ["(over the limit of " + str(MAX_NAMES) + ": " + str(len(names) - MAX_NAMES)
                         + " more names not checked)"]
             names = names[:MAX_NAMES]
         minutes = max(1, round(len(names) * (GAP_SECONDS + 0.5) / 60))
-        await interaction.response.send_message(
+        await respond(
             "Checking **" + str(len(names)) + "** names. This takes about **" + str(minutes)
             + " min**. I will send you the results in a private message when it is done "
             "(open your DMs from this server, or I will reply here instead).", ephemeral=True)
