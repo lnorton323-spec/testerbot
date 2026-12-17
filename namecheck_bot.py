@@ -408,7 +408,7 @@ async def run_check(user, interaction, names, skipped):
 
 
 class NamesModal(discord.ui.Modal, title="Check Ubisoft usernames"):
-    names = discord.ui.TextInput(label="Paste names (one per line or separated by commas)",
+    names = discord.ui.TextInput(label="Names (one per line, or use commas)",
                                  style=discord.TextStyle.paragraph, max_length=4000)
 
     async def on_submit(self, interaction: discord.Interaction):
