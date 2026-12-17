@@ -44,6 +44,7 @@ try:
     GAP_SECONDS = max(2.0, float(os.environ.get("NAME_GAP_SECONDS", "3")))
 except ValueError:
     GAP_SECONDS = 3.0    # pause between two lookups
+VERSION = "v4"
 MAX_NAMES = 300          # per run (300 names take about 15 minutes)
 SESSIONS_URL = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 REMEMBER_FILE = os.path.join(DATA_DIR, "remember.txt")
@@ -282,7 +283,9 @@ class NameBot(discord.Client):
                     await self.renew_ticket()
 
     async def on_ready(self):
-        print(stamp() + "  Name check bot is online. Ticket loaded: " + ("yes" if self.ticket else "no"))
+        print(stamp() + "  Name check bot " + VERSION + " is online. Ticket loaded: "
+              + ("yes" if self.ticket else "no") + ". Remember-me ticket: "
+              + ("yes" if self.remember else "no") + ".")
 
 
 client = NameBot()
@@ -295,6 +298,14 @@ def is_owner(user):
 class TicketModal(discord.ui.Modal, title="Paste a fresh Ubisoft ticket"):
     ticket = discord.ui.TextInput(label="Ticket (starts with Ubi_v1 t=)",
                                   style=discord.TextStyle.paragraph, max_length=4000)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        print(stamp() + "  Form error: " + type(error).__name__ + ": " + str(error)[:300])
+        try:
+            await interaction.response.send_message("Something went wrong (" + type(error).__name__
+                                                    + "). See the Railway logs.", ephemeral=True)
+        except discord.HTTPException:
+            pass
 
     async def on_submit(self, interaction: discord.Interaction):
         if not is_owner(interaction.user):
@@ -411,6 +422,14 @@ class NamesModal(discord.ui.Modal, title="Check Ubisoft usernames"):
     names = discord.ui.TextInput(label="Names (one per line, or use commas)",
                                  style=discord.TextStyle.paragraph, max_length=4000)
 
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        print(stamp() + "  Form error: " + type(error).__name__ + ": " + str(error)[:300])
+        try:
+            await interaction.response.send_message("Something went wrong (" + type(error).__name__
+                                                    + "). See the Railway logs.", ephemeral=True)
+        except discord.HTTPException:
+            pass
+
     async def on_submit(self, interaction: discord.Interaction):
         if not is_owner(interaction.user):
             await interaction.response.send_message("Only the owner can do this.", ephemeral=True)
@@ -452,11 +471,25 @@ async def checkname(interaction: discord.Interaction):
     await interaction.response.send_modal(NamesModal())
 
 
+@client.tree.error
+async def on_command_error(interaction: discord.Interaction, error):
+    """Without this, a crash inside a command only shows Discord's "did not respond"."""
+    print(stamp() + "  Command error: " + type(error).__name__ + ": " + str(error)[:300])
+    text = "Something went wrong (" + type(error).__name__ + "). The details are in the Railway logs."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(text, ephemeral=True)
+        else:
+            await interaction.response.send_message(text, ephemeral=True)
+    except discord.HTTPException:
+        pass
+
+
 def main():
     token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
     if not token or not os.environ.get("OWNER_ID", "").strip().isdigit():
         raise SystemExit("Set DISCORD_BOT_TOKEN and OWNER_ID in the Railway variables.")
-    client.run(token, log_handler=None)
+    client.run(token)
 
 
 if __name__ == "__main__":
