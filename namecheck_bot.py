@@ -44,7 +44,7 @@ try:
     GAP_SECONDS = max(2.0, float(os.environ.get("NAME_GAP_SECONDS", "3")))
 except ValueError:
     GAP_SECONDS = 3.0    # pause between two lookups
-VERSION = "v5"
+VERSION = "v6"
 DEFAULT_APP_ID = os.environ.get("UBI_APP_ID", "").strip() or "e3d5ea9e-50bd-43b7-88bf-39794f4e3d40"  # Siege PC
 MAX_NAMES = 300          # per run (300 names take about 15 minutes)
 SESSIONS_URL = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
@@ -371,9 +371,41 @@ async def deliver(user, interaction, text, data=None):
         print(stamp() + "  Could not deliver the results (DMs closed and the reply expired).")
 
 
+def progress_text(done, total, current, free, taken, unknown, last=""):
+    """The live progress message: a bar, the counts, and the last name checked."""
+    filled = int(20 * done / total) if total else 0
+    text = ("\U0001F50E **Checking names...** " + str(done) + "/" + str(total) + "\n`"
+            + "\u2588" * filled + "\u2591" * (20 - filled) + "`\n"
+            "\u2705 free: " + str(len(free)) + "   \u274C taken: " + str(len(taken))
+            + "   \u2753 unclear: " + str(len(unknown)))
+    if last:
+        text += "\nLast: " + last
+    elif current:
+        text += "\nNow checking: " + current
+    if free:
+        shown = ", ".join(free)
+        text += "\nFree so far: " + (shown if len(shown) < 600 else "..." + shown[-600:])
+    return text[:1900]
+
+
 async def run_check(user, interaction, names, skipped):
     free, taken, unknown, stop = [], [], [], ""
     done = 0
+    # A live progress message, in a private message if possible, otherwise in the command reply.
+    progress = None
+    try:
+        progress = await user.send(progress_text(0, len(names), names[0], free, taken, unknown))
+    except discord.HTTPException:
+        progress = None
+
+    async def show(text):
+        try:
+            if progress is not None:
+                await progress.edit(content=text)
+            else:
+                await interaction.edit_original_response(content=text)
+        except discord.HTTPException:
+            pass      # progress is only a convenience: never let it stop the check
     async with client.lock:                       # one run at a time
         for i, name in enumerate(names):
             if i:
@@ -399,6 +431,10 @@ async def run_check(user, interaction, names, skipped):
                 break
             done += 1
             (taken if result == "taken" else free if result == "free" else unknown).append(name)
+            word = {"taken": "taken", "free": "FREE"}.get(result, "unclear")
+            print(stamp() + "  [" + str(done) + "/" + str(len(names)) + "] " + name + ": " + word)
+            await show(progress_text(done, len(names), "", free, taken, unknown,
+                                     "**" + name + "** is " + word))
     lines = ["Checked " + str(done) + " of " + str(len(names)) + " names.",
              "", "FREE (nobody has it right now): " + str(len(free))] + free
     lines += ["", "TAKEN: " + str(len(taken))] + taken
@@ -408,6 +444,7 @@ async def run_check(user, interaction, names, skipped):
         lines += ["", "STOPPED EARLY: " + stop, "Not checked: " + ", ".join(names[done:])]
     if skipped:
         lines += ["", "SKIPPED (not 3-15 letters, digits . _ -): " + ", ".join(skipped)]
+    await show("\u2705 Finished checking " + str(done) + " names. The results are in the next message.")
     report = "\n".join(lines)
     head = "**Name check finished.** " + str(len(free)) + " free, " + str(len(taken)) + " taken"
     head += ", " + str(len(unknown)) + " unclear." if unknown else "."
